@@ -1,0 +1,20 @@
+# Локальне середовище: усі пакети репо (editable) + інструменти розробки; точні версії — constraints.txt
+-c constraints.txt
+
+-e common
+-e services/profile-service
+-e services/catalog-service
+-e services/subscription-service
+-e services/billing-service
+-e services/viewing-service
+-e services/recommendation-service
+-e services/notification-service
+-e payment-provider
+-e mcp-server
+
+pytest
+pytest-asyncio
+pytest-cov
+datamodel-code-generator[http]
+schemathesis
+ruff

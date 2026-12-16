@@ -1,0 +1,10 @@
+[project]
+name = "catalog-service"
+version = "0.1.0"
+description = "Catalog bounded context"
+requires-python = ">=3.12"
+dependencies = ["cinema-common"]
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"

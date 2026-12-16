@@ -1,0 +1,17 @@
+.git
+.venv
+.env
+.env.example
+.token
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.hypothesis
+reports
+tests
+infra
+contracts
+scripts
+mcp-server
+**/*.md

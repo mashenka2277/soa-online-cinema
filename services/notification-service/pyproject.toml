@@ -1,0 +1,10 @@
+[project]
+name = "notification-service"
+version = "0.1.0"
+description = "Notifications bounded context with SMTP ACL"
+requires-python = ">=3.12"
+dependencies = ["cinema-common"]
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"

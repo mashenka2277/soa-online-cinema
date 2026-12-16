@@ -1,0 +1,13 @@
+[project]
+name = "payment-provider"
+version = "0.1.0"
+description = "Mock of the external payment provider"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.0",
+    "uvicorn>=0.54.0",
+]
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
