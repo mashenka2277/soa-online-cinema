@@ -1,0 +1,113 @@
+openapi: 3.1.0
+info:
+  title: Notification Service API
+  version: 1.0.0
+  description: |
+    Bounded context "Notifications" (generic). Aggregate: Notification.
+    Sends emails on `profile.*`, `subscription.*` and `payment.*` events through the SMTP ACL.
+servers:
+  - url: http://localhost
+    description: API gateway (Traefik)
+tags:
+  - name: notifications
+    description: Notification log
+paths:
+  /api/notifications/me:
+    get:
+      tags: [notifications]
+      operationId: listMyNotifications
+      summary: Emails sent to the authenticated user, newest first
+      security:
+        - oauth2: [notifications.read]
+      responses:
+        '200':
+          description: Notification log
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: Keycloak realm `cinema`
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/token
+          scopes:
+            notifications.read: Read own notification log
+
+  schemas:
+    Channel:
+      type: string
+      enum: [email]
+    Template:
+      type: string
+      enum: [welcome, subscription_activated, subscription_payment_failed, subscription_cancelled, payment_refunded]
+    NotificationStatus:
+      type: string
+      enum: [PENDING, SENT, FAILED]
+    Notification:
+      type: object
+      required: [notification_id, channel, recipient, template, subject, status, created_at]
+      properties:
+        notification_id: { type: string, format: uuid }
+        channel: { $ref: '#/components/schemas/Channel' }
+        recipient: { type: string, format: email }
+        template: { $ref: '#/components/schemas/Template' }
+        subject: { type: string }
+        status: { $ref: '#/components/schemas/NotificationStatus' }
+        created_at: { type: string, format: date-time }
+        sent_at: { type: [string, 'null'], format: date-time }
+    NotificationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Notification' }
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference, default: about:blank }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { type: string, description: Machine-readable error code }
+        errors:
+          type: array
+          description: Field validation errors (422)
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: { type: string }
+        message: { type: string }
+
+  headers:
+    WWW-Authenticate:
+      description: RFC 6750 Bearer challenge
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Token lacks the required scope
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }

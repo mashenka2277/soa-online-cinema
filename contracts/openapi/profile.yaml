@@ -1,0 +1,263 @@
+openapi: 3.1.0
+info:
+  title: Profile Service API
+  version: 1.0.0
+  description: |
+    Bounded context "User profile" (supporting). Aggregate: Profile, identified by the Keycloak `sub`.
+    Publishes `profile.created` and `profile.updated` events.
+servers:
+  - url: http://localhost
+    description: API gateway (Traefik)
+tags:
+  - name: me
+    description: Profile of the authenticated user
+  - name: admin
+    description: Read access for service accounts (n8n)
+paths:
+  /api/profiles/me:
+    post:
+      tags: [me]
+      operationId: createMyProfile
+      summary: Onboarding after registration
+      description: Creates the profile of the token owner (email from the token). Emits `profile.created`.
+      security:
+        - oauth2: [profile.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileCreate' }
+      responses:
+        '201':
+          description: Profile created
+          headers:
+            Location:
+              description: URL of the profile
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+    get:
+      tags: [me]
+      operationId: getMyProfile
+      summary: Profile of the authenticated user
+      security:
+        - oauth2: [profile.read]
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [me]
+      operationId: updateMyProfile
+      summary: Change display name, favourite genres or language
+      description: Emits `profile.updated`.
+      security:
+        - oauth2: [profile.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileUpdate' }
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/profiles:
+    get:
+      tags: [admin]
+      operationId: listProfiles
+      summary: All profiles (service accounts)
+      security:
+        - oauth2: [profiles.read.all]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Page of profiles
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProfilePage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/profiles/{user_id}:
+    get:
+      tags: [admin]
+      operationId: getProfile
+      summary: Profile by user id (service accounts)
+      security:
+        - oauth2: [profiles.read.all]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/UserId' }
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: Keycloak realm `cinema`
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/token
+          scopes:
+            profile.read: Read own profile
+            profile.write: Create and change own profile
+        clientCredentials:
+          tokenUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/token
+          scopes:
+            profiles.read.all: Read all profiles
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+
+  schemas:
+    UserId:
+      type: string
+      format: uuid
+      description: Keycloak subject (`sub` claim)
+    Genre:
+      type: string
+      enum: [action, adventure, animation, comedy, crime, documentary, drama, family, fantasy,
+             history, horror, music, mystery, romance, sci-fi, thriller, war, western]
+    Language:
+      type: string
+      description: Language of emails and UI (ISO 639-1)
+      enum: [en, uk]
+    DisplayName:
+      type: string
+      minLength: 1
+      maxLength: 50
+    GenrePreferences:
+      type: array
+      items: { $ref: '#/components/schemas/Genre' }
+      maxItems: 5
+      uniqueItems: true
+    ProfileCreate:
+      type: object
+      required: [display_name]
+      properties:
+        display_name: { $ref: '#/components/schemas/DisplayName' }
+        favorite_genres: { $ref: '#/components/schemas/GenrePreferences', default: [] }
+        language: { $ref: '#/components/schemas/Language', default: en }
+    ProfileUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        display_name: { $ref: '#/components/schemas/DisplayName' }
+        favorite_genres: { $ref: '#/components/schemas/GenrePreferences' }
+        language: { $ref: '#/components/schemas/Language' }
+    Profile:
+      type: object
+      required: [user_id, email, display_name, favorite_genres, language, created_at, updated_at]
+      properties:
+        user_id: { $ref: '#/components/schemas/UserId' }
+        email: { type: string, format: email }
+        display_name: { $ref: '#/components/schemas/DisplayName' }
+        favorite_genres: { $ref: '#/components/schemas/GenrePreferences' }
+        language: { $ref: '#/components/schemas/Language' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ProfilePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Profile' }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1 }
+        total: { type: integer, minimum: 0 }
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference, default: about:blank }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { type: string, description: Machine-readable error code }
+        errors:
+          type: array
+          description: Field validation errors (422)
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: { type: string }
+        message: { type: string }
+
+  headers:
+    WWW-Authenticate:
+      description: RFC 6750 Bearer challenge
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Token lacks the required scope
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Profile already exists (code `profile_exists`)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnprocessableContent:
+      description: Request validation failed
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }

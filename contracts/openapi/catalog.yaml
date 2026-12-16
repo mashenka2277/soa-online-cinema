@@ -1,0 +1,258 @@
+openapi: 3.1.0
+info:
+  title: Catalog Service API
+  version: 1.0.0
+  description: |
+    Bounded context "Catalog" (supporting). Aggregate: Movie.
+    Publishes `movie.published` and `movie.updated` events (see contracts/asyncapi/cinema-events.yaml).
+servers:
+  - url: http://localhost
+    description: API gateway (Traefik)
+tags:
+  - name: movies
+    description: Movie aggregate
+  - name: genres
+    description: Genre reference data
+paths:
+  /api/catalog/movies:
+    get:
+      tags: [movies]
+      operationId: listMovies
+      security: []
+      summary: Search the catalog
+      parameters:
+        - name: genre
+          in: query
+          schema: { $ref: '#/components/schemas/Genre' }
+        - name: q
+          in: query
+          description: Case-insensitive search in title and description
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: tier
+          in: query
+          schema: { $ref: '#/components/schemas/AccessTier' }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Page of movies
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MoviePage' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+    post:
+      tags: [movies]
+      operationId: createMovie
+      summary: Add a movie to the catalog (admin)
+      description: Emits `movie.published`.
+      security:
+        - oauth2: [catalog.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MovieInput' }
+      responses:
+        '201':
+          description: Movie created
+          headers:
+            Location:
+              description: URL of the created movie
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Movie' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/catalog/movies/{movie_id}:
+    parameters:
+      - $ref: '#/components/parameters/MovieId'
+    get:
+      tags: [movies]
+      operationId: getMovie
+      security: []
+      summary: Get a movie
+      responses:
+        '200':
+          description: Movie
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Movie' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+    put:
+      tags: [movies]
+      operationId: updateMovie
+      summary: Replace movie data (admin)
+      description: Emits `movie.updated`.
+      security:
+        - oauth2: [catalog.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MovieInput' }
+      responses:
+        '200':
+          description: Updated movie
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Movie' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/catalog/genres:
+    get:
+      tags: [genres]
+      operationId: listGenres
+      security: []
+      summary: Genres with movie counts
+      responses:
+        '200':
+          description: Genres present in the catalog
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenreList' }
+
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: Keycloak realm `cinema`
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/token
+          scopes:
+            catalog.write: Manage the catalog
+
+  parameters:
+    MovieId:
+      name: movie_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+
+  schemas:
+    Genre:
+      type: string
+      enum: [action, adventure, animation, comedy, crime, documentary, drama, family, fantasy,
+             history, horror, music, mystery, romance, sci-fi, thriller, war, western]
+    AccessTier:
+      type: string
+      description: Minimal plan tier required to watch (basic < standard < premium)
+      enum: [basic, standard, premium]
+    AgeRating:
+      type: string
+      enum: [G, PG, PG-13, R, NC-17]
+    MovieInput:
+      type: object
+      required: [title, description, release_year, genres, duration_minutes, age_rating, access_tier]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, minLength: 1, maxLength: 2000 }
+        release_year: { type: integer, minimum: 1888, maximum: 2100 }
+        genres:
+          type: array
+          description: The first genre is the primary one
+          items: { $ref: '#/components/schemas/Genre' }
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+        duration_minutes: { type: integer, minimum: 1, maximum: 600 }
+        age_rating: { $ref: '#/components/schemas/AgeRating' }
+        access_tier: { $ref: '#/components/schemas/AccessTier' }
+    Movie:
+      allOf:
+        - $ref: '#/components/schemas/MovieInput'
+        - type: object
+          required: [movie_id, created_at, updated_at]
+          properties:
+            movie_id: { type: string, format: uuid }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    MoviePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Movie' }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1 }
+        total: { type: integer, minimum: 0 }
+    GenreCount:
+      type: object
+      required: [genre, movie_count]
+      properties:
+        genre: { $ref: '#/components/schemas/Genre' }
+        movie_count: { type: integer, minimum: 0 }
+    GenreList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/GenreCount' }
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference, default: about:blank }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { type: string, description: Machine-readable error code }
+        errors:
+          type: array
+          description: Field validation errors (422)
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: { type: string }
+        message: { type: string }
+
+  headers:
+    WWW-Authenticate:
+      description: RFC 6750 Bearer challenge
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Token lacks the required scope
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnprocessableContent:
+      description: Request validation failed
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }

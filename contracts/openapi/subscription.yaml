@@ -1,0 +1,283 @@
+openapi: 3.1.0
+info:
+  title: Subscription Service API
+  version: 1.0.0
+  description: |
+    Bounded context "Subscriptions" (core). Aggregates: Subscription, Plan, SubscriptionSaga.
+    Orchestrates the subscription saga: sends `billing.charge` / `billing.refund` commands,
+    reacts to `payment.*` replies, publishes `subscription.*` events.
+servers:
+  - url: http://localhost
+    description: API gateway (Traefik)
+tags:
+  - name: plans
+    description: Plan catalogue
+  - name: subscriptions
+    description: Subscription aggregate and saga state
+paths:
+  /api/subscriptions/plans:
+    get:
+      tags: [plans]
+      operationId: listPlans
+      summary: Available plans
+      security: []
+      responses:
+        '200':
+          description: Plans ordered by rank
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanList' }
+  /api/subscriptions:
+    post:
+      tags: [subscriptions]
+      operationId: createSubscription
+      summary: Subscribe to a plan
+      description: |
+        Starts the subscription saga: Subscription `PENDING_PAYMENT`, saga `STARTED`, command `billing.charge`.
+        The result arrives asynchronously; poll the URL from `Location`.
+      security:
+        - oauth2: [subscription.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubscriptionCreate' }
+      responses:
+        '202':
+          description: Accepted, payment in progress
+          headers:
+            Location:
+              description: URL of the subscription
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/subscriptions/me:
+    get:
+      tags: [subscriptions]
+      operationId: getMySubscription
+      summary: Latest subscription of the authenticated user
+      security:
+        - oauth2: [subscription.read]
+      responses:
+        '200':
+          description: Subscription with saga state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/subscriptions/me/cancel:
+    post:
+      tags: [subscriptions]
+      operationId: cancelMySubscription
+      summary: Cancel the active subscription
+      description: Access ends immediately. Emits `subscription.cancelled`.
+      security:
+        - oauth2: [subscription.write]
+      responses:
+        '200':
+          description: Cancelled subscription
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/subscriptions/{subscription_id}:
+    get:
+      tags: [subscriptions]
+      operationId: getSubscription
+      summary: Subscription of the authenticated user by id
+      security:
+        - oauth2: [subscription.read]
+      parameters:
+        - name: subscription_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Subscription with saga state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: Keycloak realm `cinema`
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/token
+          scopes:
+            subscription.read: Read own subscriptions
+            subscription.write: Subscribe and cancel
+
+  schemas:
+    PlanCode:
+      type: string
+      description: Plan rank basic < standard < premium
+      enum: [basic, standard, premium]
+    AccessTier:
+      type: string
+      enum: [basic, standard, premium]
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount:
+          type: string
+          description: Decimal amount with two fraction digits
+          pattern: '^\d+\.\d{2}$'
+          examples: ['249.00']
+        currency:
+          type: string
+          enum: [UAH]
+    BillingPeriod:
+      type: string
+      enum: [monthly]
+    VideoQuality:
+      type: string
+      enum: [HD, FULL_HD, UHD_4K]
+    Plan:
+      type: object
+      required: [code, name, rank, price, billing_period, tiers, max_quality]
+      properties:
+        code: { $ref: '#/components/schemas/PlanCode' }
+        name: { type: string }
+        rank: { type: integer, minimum: 1 }
+        price: { $ref: '#/components/schemas/Money' }
+        billing_period: { $ref: '#/components/schemas/BillingPeriod' }
+        tiers:
+          type: array
+          description: Movie access tiers available on this plan
+          items: { $ref: '#/components/schemas/AccessTier' }
+        max_quality: { $ref: '#/components/schemas/VideoQuality' }
+    PlanList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Plan' }
+    SubscriptionCreate:
+      type: object
+      required: [plan_code, card_token]
+      properties:
+        plan_code: { $ref: '#/components/schemas/PlanCode' }
+        card_token:
+          type: string
+          description: Card token from the payment provider (demo tokens tok_visa_ok, tok_declined, tok_insufficient, tok_timeout)
+          minLength: 1
+          maxLength: 64
+    SubscriptionStatus:
+      type: string
+      enum: [PENDING_PAYMENT, ACTIVE, PAST_DUE, CANCELLED, EXPIRED, PAYMENT_FAILED]
+    SagaStatus:
+      type: string
+      enum: [STARTED, COMPLETED, COMPENSATED]
+    SagaStep:
+      type: string
+      description: CHARGE - waiting for payment; REFUND - compensation sent; DONE - finished
+      enum: [CHARGE, REFUND, DONE]
+    SubscriptionSaga:
+      type: object
+      required: [saga_id, status, step, expires_at, updated_at]
+      properties:
+        saga_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/SagaStatus' }
+        step: { $ref: '#/components/schemas/SagaStep' }
+        expires_at:
+          type: string
+          format: date-time
+          description: Payment reply deadline; after it the saga is compensated (timeout)
+        updated_at: { type: string, format: date-time }
+    Subscription:
+      type: object
+      required: [subscription_id, user_id, plan_code, price, status, saga, created_at, updated_at]
+      properties:
+        subscription_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        plan_code: { $ref: '#/components/schemas/PlanCode' }
+        price: { $ref: '#/components/schemas/Money' }
+        status: { $ref: '#/components/schemas/SubscriptionStatus' }
+        period_start: { type: [string, 'null'], format: date-time }
+        period_end: { type: [string, 'null'], format: date-time }
+        failure_reason:
+          type: [string, 'null']
+          description: card_declined, insufficient_funds, provider_error or timeout
+        saga: { $ref: '#/components/schemas/SubscriptionSaga' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference, default: about:blank }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { type: string, description: Machine-readable error code }
+        errors:
+          type: array
+          description: Field validation errors (422)
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: { type: string }
+        message: { type: string }
+
+  headers:
+    WWW-Authenticate:
+      description: RFC 6750 Bearer challenge
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Token lacks the required scope
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: |
+        `subscription_exists` - the user already has a pending, active or past-due subscription;
+        `invalid_transition` - the subscription cannot be cancelled in its current status
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnprocessableContent:
+      description: Request validation failed
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }

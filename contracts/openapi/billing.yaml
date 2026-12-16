@@ -1,0 +1,122 @@
+openapi: 3.1.0
+info:
+  title: Billing Service API
+  version: 1.0.0
+  description: |
+    Bounded context "Billing" (supporting). Aggregate: Payment.
+    Executes `billing.charge` / `billing.refund` commands through the payment provider ACL
+    and replies with `payment.succeeded`, `payment.failed`, `payment.refunded` events.
+servers:
+  - url: http://localhost
+    description: API gateway (Traefik)
+tags:
+  - name: payments
+    description: Payment aggregate
+paths:
+  /api/billing/payments/me:
+    get:
+      tags: [payments]
+      operationId: listMyPayments
+      summary: Payments of the authenticated user, newest first
+      security:
+        - oauth2: [billing.read]
+      responses:
+        '200':
+          description: Payments
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: Keycloak realm `cinema`
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/token
+          scopes:
+            billing.read: Read own payments
+
+  schemas:
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount:
+          type: string
+          description: Decimal amount with two fraction digits
+          pattern: '^\d+\.\d{2}$'
+          examples: ['249.00']
+        currency:
+          type: string
+          enum: [UAH]
+    PaymentStatus:
+      type: string
+      enum: [PENDING, SUCCEEDED, FAILED, REFUNDED]
+    Payment:
+      type: object
+      required: [payment_id, subscription_id, amount, status, created_at, updated_at]
+      properties:
+        payment_id: { type: string, format: uuid }
+        subscription_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        failure_reason:
+          type: [string, 'null']
+          description: card_declined, insufficient_funds or provider_error
+        provider_charge_id: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PaymentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Payment' }
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference, default: about:blank }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { type: string, description: Machine-readable error code }
+        errors:
+          type: array
+          description: Field validation errors (422)
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: { type: string }
+        message: { type: string }
+
+  headers:
+    WWW-Authenticate:
+      description: RFC 6750 Bearer challenge
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Token lacks the required scope
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }

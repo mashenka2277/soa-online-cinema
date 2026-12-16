@@ -1,4 +1,4 @@
-# Локальне середовище: усі пакети репо (editable) + інструменти розробки; точні версії — constraints.txt
+# Локальне середовище; версії - у constraints.txt
 -c constraints.txt
 
 -e common
