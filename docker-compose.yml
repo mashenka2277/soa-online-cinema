@@ -185,6 +185,21 @@ services:
       - traefik.http.services.recommendation.loadbalancer.healthcheck.path=/health
       - traefik.http.services.recommendation.loadbalancer.healthcheck.interval=5s
 
+  notification-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: notification } }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/notification_db
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.notification.rule=PathPrefix(`/api/notifications`)
+      - traefik.http.services.notification.loadbalancer.server.port=8000
+      - traefik.http.services.notification.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.notification.loadbalancer.healthcheck.interval=5s
+
   # Зовнішня система (mock): лише у внутрішній мережі, без gateway
   payment-provider:
     build: { context: ., dockerfile: payment-provider/Dockerfile }
