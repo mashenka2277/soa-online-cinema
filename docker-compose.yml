@@ -167,6 +167,24 @@ services:
       - traefik.http.services.viewing.loadbalancer.healthcheck.path=/health
       - traefik.http.services.viewing.loadbalancer.healthcheck.interval=5s
 
+  recommendation-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: recommendation } }
+    deploy: { replicas: 2 }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/recommendation_db
+      GATEWAY_URL: http://gateway
+      LLM_EXPLANATIONS: ${LLM_EXPLANATIONS:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.recommendation.rule=PathPrefix(`/api/recommendations`)
+      - traefik.http.services.recommendation.loadbalancer.server.port=8000
+      - traefik.http.services.recommendation.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.recommendation.loadbalancer.healthcheck.interval=5s
+
   # Зовнішня система (mock): лише у внутрішній мережі, без gateway
   payment-provider:
     build: { context: ., dockerfile: payment-provider/Dockerfile }
