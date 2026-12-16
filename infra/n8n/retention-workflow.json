@@ -1,0 +1,93 @@
+{
+  "id": "PaymentRetention",
+  "name": "Payment failed - retention",
+  "active": false,
+  "nodes": [
+    {
+      "id": "e1000000-0000-4000-8000-000000000001",
+      "name": "subscription.payment_failed",
+      "type": "n8n-nodes-base.rabbitmqTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "notes": "Own queue n8n.q bound to cinema.events",
+      "parameters": {
+        "queue": "n8n.q",
+        "options": {
+          "assertQueue": true,
+          "durable": true,
+          "jsonParseBody": true,
+          "onlyContent": true,
+          "acknowledge": "executionFinishes",
+          "binding": { "bindings": [{ "exchange": "cinema.events", "routingKey": "subscription.payment_failed" }] }
+        }
+      },
+      "credentials": { "rabbitmq": { "id": "RabbitCinemaCred", "name": "RabbitMQ cinema" } }
+    },
+    {
+      "id": "e1000000-0000-4000-8000-000000000002",
+      "name": "Service token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 0],
+      "notes": "Client credentials: service account cinema-n8n",
+      "parameters": {
+        "method": "POST",
+        "url": "http://keycloak:8080/realms/cinema/protocol/openid-connect/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": { "parameters": [{ "name": "grant_type", "value": "client_credentials" }] },
+        "options": {}
+      },
+      "credentials": { "httpBasicAuth": { "id": "KeycloakN8nCred1", "name": "Keycloak cinema-n8n" } }
+    },
+    {
+      "id": "e1000000-0000-4000-8000-000000000003",
+      "name": "Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 0],
+      "parameters": {
+        "url": "=http://gateway/api/profiles/{{ $('subscription.payment_failed').first().json.data.user_id }}",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $json.access_token }}" }] },
+        "options": {}
+      }
+    },
+    {
+      "id": "e1000000-0000-4000-8000-000000000004",
+      "name": "Retention email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 0],
+      "parameters": {
+        "jsCode": "// Лист утримання: причина відмови й пропозиція спробувати іншу картку\nconst event = $('subscription.payment_failed').first().json.data;\nconst profile = $input.first().json;\nconst reasons = {\n  card_declined: 'your card was declined',\n  insufficient_funds: 'there were not enough funds on the card',\n  provider_error: 'the payment provider could not process the payment',\n  timeout: 'the payment provider did not respond in time',\n};\n\nreturn [{\n  json: {\n    email: profile.email,\n    subject: 'Still want to watch? Try another card',\n    html: `<p>Hi ${profile.display_name},</p>` +\n          `<p>your ${event.plan_code} subscription did not start: ${reasons[event.reason] || event.reason}.</p>` +\n          '<p>Your personal recommendations are waiting. Try again with another card, ' +\n          'or start with the basic plan for 149 UAH a month.</p><p>- Online Cinema team</p>',\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "e1000000-0000-4000-8000-000000000005",
+      "name": "Send retention email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [960, 0],
+      "parameters": {
+        "fromEmail": "Online Cinema <care@cinema.local>",
+        "toEmail": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": { "appendAttribution": false }
+      },
+      "credentials": { "smtp": { "id": "MailpitSmtpCred1", "name": "Mailpit SMTP" } }
+    }
+  ],
+  "connections": {
+    "subscription.payment_failed": { "main": [[{ "node": "Service token", "type": "main", "index": 0 }]] },
+    "Service token": { "main": [[{ "node": "Profile", "type": "main", "index": 0 }]] },
+    "Profile": { "main": [[{ "node": "Retention email", "type": "main", "index": 0 }]] },
+    "Retention email": { "main": [[{ "node": "Send retention email", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

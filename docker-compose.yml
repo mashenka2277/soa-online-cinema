@@ -200,6 +200,23 @@ services:
       - traefik.http.services.notification.loadbalancer.healthcheck.path=/health
       - traefik.http.services.notification.loadbalancer.healthcheck.interval=5s
 
+  # Воркфлоу: дайджест рекомендацій і утримання після невдалої оплати (bash infra/n8n/setup.sh)
+  n8n:
+    image: n8nio/n8n:3.6.3
+    restart: unless-stopped
+    environment:
+      GENERIC_TIMEZONE: Europe/Kyiv
+      N8N_SECURE_COOKIE: "false"                  # UI по http://localhost
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    ports: ["5678:5678"]
+    volumes:
+      - n8n_data:/home/node/.n8n                  # воркфлоу, credentials, історія виконань
+      - ./infra/n8n:/workflows:ro
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    mem_limit: 640m
+    networks: [cinema]
+
   # Зовнішня система (mock): лише у внутрішній мережі, без gateway
   payment-provider:
     build: { context: ., dockerfile: payment-provider/Dockerfile }
@@ -220,3 +237,4 @@ networks:
 
 volumes:
   pgdata:
+  n8n_data:
