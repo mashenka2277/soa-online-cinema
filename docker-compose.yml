@@ -153,6 +153,20 @@ services:
       - traefik.http.services.subscription.loadbalancer.healthcheck.path=/health
       - traefik.http.services.subscription.loadbalancer.healthcheck.interval=5s
 
+  viewing-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: viewing } }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/viewing_db
+      GATEWAY_URL: http://gateway                 # REST каталогу для початкової read model
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.viewing.rule=PathPrefix(`/api/viewing`)
+      - traefik.http.services.viewing.loadbalancer.server.port=8000
+      - traefik.http.services.viewing.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.viewing.loadbalancer.healthcheck.interval=5s
+
   # Зовнішня система (mock): лише у внутрішній мережі, без gateway
   payment-provider:
     build: { context: ., dockerfile: payment-provider/Dockerfile }

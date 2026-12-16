@@ -3,7 +3,7 @@ name = "viewing-service"
 version = "0.1.0"
 description = "Viewing bounded context"
 requires-python = ">=3.12"
-dependencies = ["cinema-common"]
+dependencies = ["cinema-common", "httpx>=0.28.1"]
 
 [build-system]
 requires = ["setuptools>=80"]
