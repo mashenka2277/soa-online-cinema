@@ -137,6 +137,22 @@ services:
       - traefik.http.services.billing.loadbalancer.healthcheck.path=/health
       - traefik.http.services.billing.loadbalancer.healthcheck.interval=5s
 
+  # Оркестратор SAGA оформлення підписки
+  subscription-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: subscription } }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/subscription_db
+      SAGA_TIMEOUT_SECONDS: ${SAGA_TIMEOUT_SECONDS:-20}
+      SUBSCRIPTION_PERIOD_SECONDS: ${SUBSCRIPTION_PERIOD_SECONDS:-2592000}
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.subscription.rule=PathPrefix(`/api/subscriptions`)
+      - traefik.http.services.subscription.loadbalancer.server.port=8000
+      - traefik.http.services.subscription.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.subscription.loadbalancer.healthcheck.interval=5s
+
   # Зовнішня система (mock): лише у внутрішній мережі, без gateway
   payment-provider:
     build: { context: ., dockerfile: payment-provider/Dockerfile }

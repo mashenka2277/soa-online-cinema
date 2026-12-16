@@ -38,7 +38,7 @@ async def charge(amount: Decimal, currency: str, card_token: str, idempotency_ke
         async with httpx.AsyncClient(base_url=PROVIDER_URL, timeout=TIMEOUT) as client:
             response = await client.post("/v1/charges", json=body)
     except httpx.TransportError as exc:
-        log.warning("provider unavailable for %s: %r", idempotency_key, exc)
+        log.warning("no provider response for %s: %r, will retry", idempotency_key, exc)
         return PENDING  # повтор з тим самим ключем не спише вдруге
     if response.status_code >= 500:
         log.warning("provider error %d for %s", response.status_code, idempotency_key)
@@ -63,7 +63,7 @@ async def refund(charge_id: str) -> bool:
         async with httpx.AsyncClient(base_url=PROVIDER_URL, timeout=TIMEOUT) as client:
             response = await client.post("/v1/refunds", json={"charge_id": charge_id})
     except httpx.TransportError as exc:
-        log.warning("provider unavailable for refund %s: %r", charge_id, exc)
+        log.warning("no provider response for refund %s: %r, will retry", charge_id, exc)
         return False
     if response.status_code != 200:
         log.error("refund %s failed: %d %s", charge_id, response.status_code, response.text)
