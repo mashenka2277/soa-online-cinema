@@ -5,6 +5,9 @@ description = "Catalog bounded context"
 requires-python = ">=3.12"
 dependencies = ["cinema-common"]
 
+[tool.setuptools.package-data]
+"catalog_service.infrastructure" = ["seed_movies.json"]
+
 [build-system]
 requires = ["setuptools>=80"]
 build-backend = "setuptools.build_meta"

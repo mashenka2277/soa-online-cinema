@@ -23,6 +23,12 @@ class Conflict(AppError):
     title = "Conflict"
 
 
+class Unprocessable(AppError):
+    # Дані пройшли схему, але порушують правило домену
+    status = 422
+    title = "Unprocessable Content"
+
+
 class Forbidden(AppError):
     status = 403
     title = "Forbidden"

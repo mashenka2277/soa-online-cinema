@@ -1,5 +1,26 @@
 name: cinema
 
+# Спільні налаштування мікросервісів
+x-service: &service
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+  mem_limit: 128m
+  networks: [cinema]
+
+x-env: &env
+  RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+  # JWT: issuer - адреса для браузера, ключі JWKS - з мережі Docker
+  OIDC_ISSUER: http://localhost:8080/realms/cinema
+  OIDC_JWKS_URL: http://keycloak:8080/realms/cinema/protocol/openid-connect/certs
+  CORS_ORIGINS: ${CORS_ORIGINS:-}
+
 services:
   # API gateway, service discovery і балансувальник
   gateway:
@@ -73,6 +94,21 @@ services:
     ports: ["8025:8025"]
     mem_limit: 64m
     networks: [cinema]
+
+  # Мікросервіси: маршрут у gateway і health check - мітками Traefik
+  catalog-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: catalog } }
+    deploy: { replicas: 2 }                       # дві репліки за балансувальником
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/catalog_db
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.catalog.rule=PathPrefix(`/api/catalog`)
+      - traefik.http.services.catalog.loadbalancer.server.port=8000
+      - traefik.http.services.catalog.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.catalog.loadbalancer.healthcheck.interval=5s
 
 networks:
   cinema:
