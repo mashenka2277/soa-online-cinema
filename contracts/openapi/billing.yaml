@@ -52,8 +52,10 @@ components:
           pattern: '^\d+\.\d{2}$'
           examples: ['249.00']
         currency:
-          type: string
-          enum: [UAH]
+          $ref: '#/components/schemas/Currency'
+    Currency:
+      type: string
+      enum: [UAH]
     PaymentStatus:
       type: string
       enum: [PENDING, SUCCEEDED, FAILED, REFUNDED]

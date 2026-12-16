@@ -14,19 +14,24 @@ class Currency(StrEnum):
     UAH = "UAH"
 
 
+class PaymentStatus(StrEnum):
+    PENDING = "PENDING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    REFUNDED = "REFUNDED"
+
+
+class FieldError(BaseModel):
+    field: str
+    message: str
+
+
 class Money(BaseModel):
     amount: Annotated[str, Field(examples=["249.00"], pattern="^\\d+\\.\\d{2}$")]
     """
     Decimal amount with two fraction digits
     """
     currency: Currency
-
-
-class PaymentStatus(StrEnum):
-    PENDING = "PENDING"
-    SUCCEEDED = "SUCCEEDED"
-    FAILED = "FAILED"
-    REFUNDED = "REFUNDED"
 
 
 class Payment(BaseModel):
@@ -45,11 +50,6 @@ class Payment(BaseModel):
 
 class PaymentList(BaseModel):
     items: list[Payment]
-
-
-class FieldError(BaseModel):
-    field: str
-    message: str
 
 
 class Problem(BaseModel):

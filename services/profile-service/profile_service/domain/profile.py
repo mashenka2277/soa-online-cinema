@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from ..generated.models import Genre, Language
@@ -37,9 +37,9 @@ class Profile:
         if "display_name" in changes:
             changes["display_name"] = changes["display_name"].strip()
         changed = {k: v for k, v in changes.items() if getattr(self, k) != v}
+        replace(self, **changed)._check()  # спершу перевірка копії: агрегат не лишається невалідним
         for name, value in changed.items():
             setattr(self, name, value)
-        self._check()
         if changed:
             self.updated_at = datetime.now(UTC)
         return bool(changed)

@@ -26,14 +26,6 @@ class Currency(StrEnum):
     UAH = "UAH"
 
 
-class Money(BaseModel):
-    amount: Annotated[str, Field(examples=["249.00"], pattern="^\\d+\\.\\d{2}$")]
-    """
-    Decimal amount with two fraction digits
-    """
-    currency: Currency
-
-
 class BillingPeriod(StrEnum):
     MONTHLY = "monthly"
 
@@ -42,23 +34,6 @@ class VideoQuality(StrEnum):
     HD = "HD"
     FULL_HD = "FULL_HD"
     UHD_4_K = "UHD_4K"
-
-
-class Plan(BaseModel):
-    code: PlanCode
-    name: str
-    rank: Annotated[int, Field(ge=1)]
-    price: Money
-    billing_period: BillingPeriod
-    tiers: list[AccessTier]
-    """
-    Movie access tiers available on this plan
-    """
-    max_quality: VideoQuality
-
-
-class PlanList(BaseModel):
-    items: list[Plan]
 
 
 class SubscriptionCreate(BaseModel):
@@ -101,6 +76,36 @@ class SubscriptionSaga(BaseModel):
     updated_at: AwareDatetime
 
 
+class FieldError(BaseModel):
+    field: str
+    message: str
+
+
+class Money(BaseModel):
+    amount: Annotated[str, Field(examples=["249.00"], pattern="^\\d+\\.\\d{2}$")]
+    """
+    Decimal amount with two fraction digits
+    """
+    currency: Currency
+
+
+class Plan(BaseModel):
+    code: PlanCode
+    name: str
+    rank: Annotated[int, Field(ge=1)]
+    price: Money
+    billing_period: BillingPeriod
+    tiers: list[AccessTier]
+    """
+    Movie access tiers available on this plan
+    """
+    max_quality: VideoQuality
+
+
+class PlanList(BaseModel):
+    items: list[Plan]
+
+
 class Subscription(BaseModel):
     subscription_id: UUID
     user_id: UUID
@@ -116,11 +121,6 @@ class Subscription(BaseModel):
     saga: SubscriptionSaga
     created_at: AwareDatetime
     updated_at: AwareDatetime
-
-
-class FieldError(BaseModel):
-    field: str
-    message: str
 
 
 class Problem(BaseModel):

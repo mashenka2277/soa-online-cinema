@@ -144,8 +144,10 @@ components:
           pattern: '^\d+\.\d{2}$'
           examples: ['249.00']
         currency:
-          type: string
-          enum: [UAH]
+          $ref: '#/components/schemas/Currency'
+    Currency:
+      type: string
+      enum: [UAH]
     BillingPeriod:
       type: string
       enum: [monthly]

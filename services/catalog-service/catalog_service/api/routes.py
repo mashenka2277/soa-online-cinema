@@ -22,7 +22,7 @@ async def list_movies(
     genre: Genre | None = None,
     q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
     tier: AccessTier | None = None,
-    page: Annotated[int, Query(ge=1)] = 1,
+    page: Annotated[int, Query(ge=1, le=10000)] = 1,
     size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> MoviePage:
     items, total = await movies.search_movies(genre, q, tier, page, size)

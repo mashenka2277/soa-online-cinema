@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from ..generated.models import AccessTier, AgeRating, Genre
@@ -35,9 +35,9 @@ class Movie:
         return movie
 
     def revise(self, **details) -> None:
+        replace(self, **details)._check()  # спершу перевірка копії: агрегат не лишається невалідним
         for name, value in details.items():
             setattr(self, name, value)
-        self._check()
         self.updated_at = datetime.now(UTC)
 
     @property

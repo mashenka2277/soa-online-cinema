@@ -19,6 +19,7 @@ htmlcov/
 
 # Звіти тестів (Schemathesis, навантаження)
 reports/
+.schemathesis/
 
 # IDE та ОС
 .DS_Store

@@ -42,7 +42,7 @@ async def update_my_profile(body: ProfileUpdate, owner: Writer) -> Profile:
 @router.get("", tags=["admin"], operation_id="listProfiles", summary="All profiles (service accounts)")
 async def list_profiles(
     _: ServiceAccount,
-    page: Annotated[int, Query(ge=1)] = 1,
+    page: Annotated[int, Query(ge=1, le=10000)] = 1,
     size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> ProfilePage:
     items, total = await profiles.list_profiles(page, size)

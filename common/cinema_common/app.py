@@ -6,6 +6,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -42,7 +43,7 @@ def problem(request: Request, status: int, title: str, detail: str | None = None
             errors: list[dict] | None = None, headers: dict[str, str] | None = None) -> JSONResponse:
     """Відповідь RFC 9457."""
     body = {"type": PROBLEM_TYPE + code.replace("_", "-") if code else "about:blank",
-            "title": title, "status": status, "instance": request.url.path}
+            "title": title, "status": status, "instance": quote(request.url.path)}  # uri-reference
     if detail:
         body["detail"] = detail
     if code:
@@ -114,6 +115,8 @@ def create_app(*, title: str, api_prefix: str, routers: Sequence[APIRouter] = ()
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
+        if exc.status_code == 400:  # FastAPI: тіло не розібрано як JSON
+            return problem(request, 422, "Unprocessable Content", str(exc.detail), "invalid_json")
         return problem(request, exc.status_code, str(exc.detail), headers=exc.headers)
 
     @app.exception_handler(Exception)
