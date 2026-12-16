@@ -54,7 +54,7 @@ async def on_subscription_activated(conn: asyncpg.Connection, event: Subscriptio
 async def on_subscription_payment_failed(conn: asyncpg.Connection, event: SubscriptionPaymentFailed) -> None:
     d = event.data
     await _notify(conn, d.user_id, Template.SUBSCRIPTION_PAYMENT_FAILED, plan=str(d.plan_code),
-                  failure=templates.FAILURE_TEXT[str(d.reason)])
+                  failure=templates.FAILURE_TEXT[str(d.reason)], advice=templates.RETRY_ADVICE[str(d.reason)])
 
 
 async def on_subscription_cancelled(conn: asyncpg.Connection, event: SubscriptionCancelled) -> None:

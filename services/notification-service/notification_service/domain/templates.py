@@ -7,6 +7,12 @@ FAILURE_TEXT = {
     "provider_error": "the payment provider could not process the payment",
     "timeout": "the payment provider did not respond in time; if you were charged, the money will be refunded",
 }
+RETRY_ADVICE = {  # проблема в картці - інша картка; на боці провайдера - повтор пізніше
+    "card_declined": "Please try again with another card.",
+    "insufficient_funds": "Please top up your card or try again with another card.",
+    "provider_error": "Please try again in a few minutes.",
+    "timeout": "Please try again in a few minutes.",
+}
 
 _TEMPLATES = {
     Template.WELCOME: (
@@ -20,7 +26,7 @@ _TEMPLATES = {
     Template.SUBSCRIPTION_PAYMENT_FAILED: (
         "Payment for your {plan} subscription failed",
         ("Hi {name},\n\nwe could not activate your {plan} subscription: {failure}.\n\n"
-        "Please try again with another card.")),
+        "{advice}")),
     Template.SUBSCRIPTION_CANCELLED: (
         "Your {plan} subscription is cancelled",
         "Hi {name},\n\nyour {plan} subscription has been cancelled. We hope to see you again soon."),

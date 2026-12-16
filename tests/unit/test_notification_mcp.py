@@ -32,13 +32,20 @@ def test_notification_fails_after_max_attempts():
 @pytest.mark.parametrize("template", list(Template))
 def test_every_template_renders(template):
     subject, body = templates.render(template, name="Ann", plan="basic", period_end="1 May 2027",
-                                     failure=templates.FAILURE_TEXT["timeout"], amount="149.00 UAH")
+                                     failure=templates.FAILURE_TEXT["timeout"],
+                                     advice=templates.RETRY_ADVICE["timeout"], amount="149.00 UAH")
     assert subject and "Hi Ann," in body and body.endswith("- Online Cinema team")
 
 
 def test_failure_texts_cover_all_saga_reasons():
     from cinema_common.generated.events import SubscriptionFailureReason
-    assert set(templates.FAILURE_TEXT) == {str(r) for r in SubscriptionFailureReason}
+    assert set(templates.FAILURE_TEXT) == set(templates.RETRY_ADVICE) == {str(r) for r in SubscriptionFailureReason}
+
+
+def test_timeout_advice_is_retry_later_not_another_card():
+    _, body = templates.render(Template.SUBSCRIPTION_PAYMENT_FAILED, name="Ann", plan="basic",
+                               failure=templates.FAILURE_TEXT["timeout"], advice=templates.RETRY_ADVICE["timeout"])
+    assert "try again in a few minutes" in body and "another card" not in body
 
 
 # MCP guardrails

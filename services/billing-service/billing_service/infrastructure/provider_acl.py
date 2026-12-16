@@ -1,6 +1,7 @@
 """ACL платіжного провайдера: перекладає його API і коди на мову домену Оплати."""
 import logging
 import os
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -31,20 +32,25 @@ def _reason(decline_code: str | None) -> PaymentFailureReason:
     return PaymentFailureReason.CARD_DECLINED
 
 
-async def charge(amount: Decimal, currency: str, card_token: str, idempotency_key: str) -> ChargeResult:
+def _cause(exc: httpx.TransportError) -> str:
+    return f"timeout {TIMEOUT:.0f} s" if isinstance(exc, httpx.TimeoutException) else type(exc).__name__
+
+
+async def charge(payment_id: uuid.UUID, amount: Decimal, currency: str, card_token: str,
+                 idempotency_key: str) -> ChargeResult:
     body = {"amount_minor": int(amount * 100), "currency": currency, "source": card_token,
             "idempotency_key": idempotency_key, "description": "Online cinema subscription"}
     try:
         async with httpx.AsyncClient(base_url=PROVIDER_URL, timeout=TIMEOUT) as client:
             response = await client.post("/v1/charges", json=body)
     except httpx.TransportError as exc:
-        log.warning("no provider response for %s: %r, will retry", idempotency_key, exc)
+        log.warning("payment %s: no provider response (%s), will retry", payment_id, _cause(exc))
         return PENDING  # повтор з тим самим ключем не спише вдруге
     if response.status_code >= 500:
-        log.warning("provider error %d for %s", response.status_code, idempotency_key)
+        log.warning("payment %s: provider error %d, will retry", payment_id, response.status_code)
         return PENDING
     if response.status_code != 200:
-        log.error("provider rejected %s: %d %s", idempotency_key, response.status_code, response.text)
+        log.error("payment %s rejected by provider: %d %s", payment_id, response.status_code, response.text)
         return ChargeResult(succeeded=False, reason=PaymentFailureReason.PROVIDER_ERROR)
 
     data = response.json()
@@ -57,15 +63,15 @@ async def charge(amount: Decimal, currency: str, card_token: str, idempotency_ke
             return PENDING  # processing
 
 
-async def refund(charge_id: str) -> bool:
+async def refund(payment_id: uuid.UUID, charge_id: str) -> bool:
     """True, якщо провайдер повернув кошти."""
     try:
         async with httpx.AsyncClient(base_url=PROVIDER_URL, timeout=TIMEOUT) as client:
             response = await client.post("/v1/refunds", json={"charge_id": charge_id})
     except httpx.TransportError as exc:
-        log.warning("no provider response for refund %s: %r, will retry", charge_id, exc)
+        log.warning("refund of payment %s: no provider response (%s), will retry", payment_id, _cause(exc))
         return False
     if response.status_code != 200:
-        log.error("refund %s failed: %d %s", charge_id, response.status_code, response.text)
+        log.error("refund of payment %s failed: %d %s", payment_id, response.status_code, response.text)
         return False
     return response.json()["status"] == "succeeded"

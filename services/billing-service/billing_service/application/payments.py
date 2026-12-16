@@ -68,8 +68,8 @@ async def process_payments() -> None:
 
 async def _charge(snapshot: Payment) -> None:
     # Виклик провайдера поза транзакцією БД; ключ ідемпотентності захищає від подвійного списання
-    result = await provider_acl.charge(snapshot.amount, snapshot.currency, snapshot.card_token,
-                                       snapshot.idempotency_key)
+    result = await provider_acl.charge(snapshot.payment_id, snapshot.amount, snapshot.currency,
+                                       snapshot.card_token, snapshot.idempotency_key)
     if result.succeeded is None:
         return
     async with db.transaction() as conn:
@@ -87,7 +87,7 @@ async def _charge(snapshot: Payment) -> None:
 
 
 async def _refund(snapshot: Payment) -> None:
-    if not await provider_acl.refund(snapshot.provider_charge_id):
+    if not await provider_acl.refund(snapshot.payment_id, snapshot.provider_charge_id):
         return
     async with db.transaction() as conn:
         payment = await repository.get(conn, snapshot.payment_id)
