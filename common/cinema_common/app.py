@@ -6,11 +6,14 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from pathlib import Path
 from urllib.parse import quote
 
+import yaml
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
@@ -73,9 +76,22 @@ def create_app(*, title: str, api_prefix: str, routers: Sequence[APIRouter] = ()
         await broker.close()
         await db.pool.close()
 
-    # Swagger UI доступний через gateway під префіксом сервісу
+    # Swagger UI доступний через gateway під префіксом сервісу; вхід - через Keycloak (PKCE)
     app = FastAPI(title=title, lifespan=lifespan, docs_url=f"{api_prefix}/docs",
-                  openapi_url=f"{api_prefix}/openapi.json", redoc_url=None)
+                  openapi_url=f"{api_prefix}/openapi.json", redoc_url=None,
+                  swagger_ui_oauth2_redirect_url=f"{api_prefix}/docs/oauth2-redirect",
+                  swagger_ui_init_oauth={"clientId": "cinema-web",
+                                         "usePkceWithAuthorizationCodeGrant": True})
+
+    # Contract-first: документація = контракт (PSM); схема, згенерована з роутів, - для перевірки відповідності
+    if config.OPENAPI_CONTRACT:
+        contract = yaml.safe_load(Path(config.OPENAPI_CONTRACT).read_text())
+        app.openapi = lambda: contract
+
+    @app.get(f"{api_prefix}/openapi.runtime.json", include_in_schema=False)
+    async def runtime_openapi():  # до роутерів: інакше його перехопить /{id}
+        return get_openapi(title=app.title, version=app.version, routes=app.routes)
+
     for router in routers:
         app.include_router(router)
 

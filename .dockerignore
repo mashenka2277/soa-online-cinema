@@ -12,7 +12,7 @@
 reports
 tests
 infra
-contracts
+contracts/asyncapi
 scripts
 mcp-server
 **/*.md

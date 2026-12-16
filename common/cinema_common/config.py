@@ -13,4 +13,7 @@ OIDC_ISSUER = os.getenv("OIDC_ISSUER", "http://localhost:8080/realms/cinema")
 OIDC_JWKS_URL = os.getenv("OIDC_JWKS_URL", f"{OIDC_ISSUER}/protocol/openid-connect/certs")
 OIDC_AUDIENCE = os.getenv("OIDC_AUDIENCE", "cinema-api")
 
+# Контракт OpenAPI сервісу (у образі - з contracts/openapi): його показують /openapi.json і Swagger UI
+OPENAPI_CONTRACT = os.getenv("OPENAPI_CONTRACT", "")
+
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]

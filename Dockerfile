@@ -14,6 +14,10 @@ ARG SERVICE
 COPY services/${SERVICE}-service ./service
 RUN pip install -c constraints.txt ./service
 
+# Контракт сервісу: /openapi.json і Swagger UI показують саме його
+COPY contracts/openapi/${SERVICE}.yaml ./contract.yaml
+ENV OPENAPI_CONTRACT=/app/contract.yaml
+
 RUN useradd --create-home appuser
 USER appuser
 
