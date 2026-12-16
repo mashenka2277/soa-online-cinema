@@ -1,1 +1,1 @@
-"""Моделі, згенеровані з contracts/openapi. Не редагувати вручну: scripts/codegen.sh."""
+"""Згенеровано з contracts/openapi, не редагувати."""

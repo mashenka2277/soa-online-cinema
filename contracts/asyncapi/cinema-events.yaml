@@ -1,0 +1,506 @@
+asyncapi: 3.0.0
+info:
+  title: Online Cinema Events and Commands
+  version: 1.0.0
+  description: |
+    Asynchronous Published Language of the online cinema.
+
+    * **Events** go to the topic exchange `cinema.events`; routing key = event type.
+      Every consumer service has its own durable queue `<service>.q` bound to the event types it needs.
+    * **Commands** of the subscription saga go to the direct exchange `cinema.commands`
+      and are consumed by exactly one service from the queue `billing.commands`.
+    * Every message is an envelope (`message_id`, `type`, `source`, `occurred_at`, `correlation_id`, `data`).
+      Producers write messages to a transactional outbox; consumers are idempotent by `message_id`.
+    * Failed messages are retried 3 times, then dead-lettered to `cinema.dlx` -> `<queue>.dlq`.
+defaultContentType: application/json
+
+servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    protocolVersion: 0.9.1
+
+channels:
+  profileCreated:
+    address: profile.created
+    description: 'Consumers: recommendation-service (recommendation.q), notification-service (notification.q)'
+    messages:
+      profileCreated: { $ref: '#/components/messages/ProfileCreated' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  profileUpdated:
+    address: profile.updated
+    description: 'Consumers: recommendation-service, notification-service'
+    messages:
+      profileUpdated: { $ref: '#/components/messages/ProfileUpdated' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  moviePublished:
+    address: movie.published
+    description: 'Consumers: recommendation-service, viewing-service (catalog read models)'
+    messages:
+      moviePublished: { $ref: '#/components/messages/MoviePublished' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  movieUpdated:
+    address: movie.updated
+    description: 'Consumers: recommendation-service, viewing-service'
+    messages:
+      movieUpdated: { $ref: '#/components/messages/MovieUpdated' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  billingCharge:
+    address: billing.charge
+    description: 'Command of the subscription saga. Consumer: billing-service (billing.commands)'
+    messages:
+      billingCharge: { $ref: '#/components/messages/BillingCharge' }
+    bindings: { $ref: '#/components/channelBindings/commands' }
+  billingRefund:
+    address: billing.refund
+    description: 'Compensating command of the subscription saga. Consumer: billing-service (billing.commands)'
+    messages:
+      billingRefund: { $ref: '#/components/messages/BillingRefund' }
+    bindings: { $ref: '#/components/channelBindings/commands' }
+  paymentSucceeded:
+    address: payment.succeeded
+    description: 'Saga reply. Consumer: subscription-service (subscription.q)'
+    messages:
+      paymentSucceeded: { $ref: '#/components/messages/PaymentSucceeded' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  paymentFailed:
+    address: payment.failed
+    description: 'Saga reply. Consumer: subscription-service'
+    messages:
+      paymentFailed: { $ref: '#/components/messages/PaymentFailed' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  paymentRefunded:
+    address: payment.refunded
+    description: 'Consumers: subscription-service, notification-service'
+    messages:
+      paymentRefunded: { $ref: '#/components/messages/PaymentRefunded' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  subscriptionActivated:
+    address: subscription.activated
+    description: 'Consumers: viewing-service (entitlements), recommendation-service, notification-service'
+    messages:
+      subscriptionActivated: { $ref: '#/components/messages/SubscriptionActivated' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  subscriptionPaymentFailed:
+    address: subscription.payment_failed
+    description: 'Consumers: notification-service, n8n (n8n.q, retention workflow)'
+    messages:
+      subscriptionPaymentFailed: { $ref: '#/components/messages/SubscriptionPaymentFailed' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  subscriptionCancelled:
+    address: subscription.cancelled
+    description: 'Consumers: viewing-service, recommendation-service, notification-service'
+    messages:
+      subscriptionCancelled: { $ref: '#/components/messages/SubscriptionCancelled' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  movieWatched:
+    address: movie.watched
+    description: 'Consumer: recommendation-service'
+    messages:
+      movieWatched: { $ref: '#/components/messages/MovieWatched' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+  movieRated:
+    address: movie.rated
+    description: 'Consumer: recommendation-service'
+    messages:
+      movieRated: { $ref: '#/components/messages/MovieRated' }
+    bindings: { $ref: '#/components/channelBindings/events' }
+
+operations:
+  sendProfileCreated:
+    action: send
+    summary: profile-service, after onboarding
+    channel: { $ref: '#/channels/profileCreated' }
+  sendProfileUpdated:
+    action: send
+    summary: profile-service, after a profile change
+    channel: { $ref: '#/channels/profileUpdated' }
+  sendMoviePublished:
+    action: send
+    summary: catalog-service, after a movie is added (also for the seed catalog)
+    channel: { $ref: '#/channels/moviePublished' }
+  sendMovieUpdated:
+    action: send
+    summary: catalog-service, after a movie is changed
+    channel: { $ref: '#/channels/movieUpdated' }
+  sendBillingCharge:
+    action: send
+    summary: subscription-service (saga orchestrator), step CHARGE
+    channel: { $ref: '#/channels/billingCharge' }
+  sendBillingRefund:
+    action: send
+    summary: subscription-service (saga orchestrator), compensation after timeout
+    channel: { $ref: '#/channels/billingRefund' }
+  sendPaymentSucceeded:
+    action: send
+    summary: billing-service, provider charged the card
+    channel: { $ref: '#/channels/paymentSucceeded' }
+  sendPaymentFailed:
+    action: send
+    summary: billing-service, provider declined the charge
+    channel: { $ref: '#/channels/paymentFailed' }
+  sendPaymentRefunded:
+    action: send
+    summary: billing-service, a succeeded payment was refunded
+    channel: { $ref: '#/channels/paymentRefunded' }
+  sendSubscriptionActivated:
+    action: send
+    summary: subscription-service, saga COMPLETED
+    channel: { $ref: '#/channels/subscriptionActivated' }
+  sendSubscriptionPaymentFailed:
+    action: send
+    summary: subscription-service, saga COMPENSATED
+    channel: { $ref: '#/channels/subscriptionPaymentFailed' }
+  sendSubscriptionCancelled:
+    action: send
+    summary: subscription-service, cancelled by the user
+    channel: { $ref: '#/channels/subscriptionCancelled' }
+  sendMovieWatched:
+    action: send
+    summary: viewing-service, session progress reached 90 %
+    channel: { $ref: '#/channels/movieWatched' }
+  sendMovieRated:
+    action: send
+    summary: viewing-service, a movie was rated
+    channel: { $ref: '#/channels/movieRated' }
+
+components:
+  channelBindings:
+    events:
+      amqp:
+        is: routingKey
+        exchange: { name: cinema.events, type: topic, durable: true, autoDelete: false, vhost: / }
+        bindingVersion: 0.3.0
+    commands:
+      amqp:
+        is: routingKey
+        exchange: { name: cinema.commands, type: direct, durable: true, autoDelete: false, vhost: / }
+        bindingVersion: 0.3.0
+
+  messages:
+    ProfileCreated:
+      name: profile.created
+      title: Profile created
+      payload: { $ref: '#/components/schemas/ProfileCreated' }
+    ProfileUpdated:
+      name: profile.updated
+      title: Profile updated
+      payload: { $ref: '#/components/schemas/ProfileUpdated' }
+    MoviePublished:
+      name: movie.published
+      title: Movie published
+      payload: { $ref: '#/components/schemas/MoviePublished' }
+    MovieUpdated:
+      name: movie.updated
+      title: Movie updated
+      payload: { $ref: '#/components/schemas/MovieUpdated' }
+    BillingCharge:
+      name: billing.charge
+      title: Charge the card (command)
+      payload: { $ref: '#/components/schemas/BillingCharge' }
+    BillingRefund:
+      name: billing.refund
+      title: Refund the charge (compensating command)
+      payload: { $ref: '#/components/schemas/BillingRefund' }
+    PaymentSucceeded:
+      name: payment.succeeded
+      title: Payment succeeded
+      payload: { $ref: '#/components/schemas/PaymentSucceeded' }
+    PaymentFailed:
+      name: payment.failed
+      title: Payment failed
+      payload: { $ref: '#/components/schemas/PaymentFailed' }
+    PaymentRefunded:
+      name: payment.refunded
+      title: Payment refunded
+      payload: { $ref: '#/components/schemas/PaymentRefunded' }
+    SubscriptionActivated:
+      name: subscription.activated
+      title: Subscription activated
+      payload: { $ref: '#/components/schemas/SubscriptionActivated' }
+    SubscriptionPaymentFailed:
+      name: subscription.payment_failed
+      title: Subscription payment failed
+      payload: { $ref: '#/components/schemas/SubscriptionPaymentFailed' }
+    SubscriptionCancelled:
+      name: subscription.cancelled
+      title: Subscription cancelled
+      payload: { $ref: '#/components/schemas/SubscriptionCancelled' }
+    MovieWatched:
+      name: movie.watched
+      title: Movie watched
+      payload: { $ref: '#/components/schemas/MovieWatched' }
+    MovieRated:
+      name: movie.rated
+      title: Movie rated
+      payload: { $ref: '#/components/schemas/MovieRated' }
+
+  schemas:
+    # Конверт повідомлення
+    Envelope:
+      type: object
+      required: [message_id, type, source, occurred_at, data]
+      properties:
+        message_id: { type: string, format: uuid }
+        type: { type: string, description: Message type, equals the routing key }
+        source: { type: string, description: Producer service }
+        occurred_at: { type: string, format: date-time }
+        correlation_id:
+          type: [string, 'null']
+          description: Saga id for saga messages
+        data: { type: object }
+
+    # Value objects
+    Genre:
+      type: string
+      enum: [action, adventure, animation, comedy, crime, documentary, drama, family, fantasy,
+             history, horror, music, mystery, romance, sci-fi, thriller, war, western]
+    AccessTier:
+      type: string
+      enum: [basic, standard, premium]
+    AgeRating:
+      type: string
+      enum: [G, PG, PG-13, R, NC-17]
+    PlanCode:
+      type: string
+      enum: [basic, standard, premium]
+    Language:
+      type: string
+      enum: [en, uk]
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount: { type: string, pattern: '^\d+\.\d{2}$' }
+        currency: { type: string, enum: [UAH] }
+    PaymentFailureReason:
+      type: string
+      enum: [card_declined, insufficient_funds, provider_error]
+    SubscriptionFailureReason:
+      type: string
+      enum: [card_declined, insufficient_funds, provider_error, timeout]
+    RefundReason:
+      type: string
+      enum: [timeout]
+
+    # Дані подій і команд
+    ProfileData:
+      type: object
+      required: [user_id, email, display_name, favorite_genres, language]
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        display_name: { type: string }
+        favorite_genres:
+          type: array
+          items: { $ref: '#/components/schemas/Genre' }
+        language: { $ref: '#/components/schemas/Language' }
+    MovieData:
+      type: object
+      required: [movie_id, title, description, release_year, genres, duration_minutes, age_rating, access_tier]
+      properties:
+        movie_id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        release_year: { type: integer }
+        genres:
+          type: array
+          description: The first genre is the primary one
+          items: { $ref: '#/components/schemas/Genre' }
+        duration_minutes: { type: integer }
+        age_rating: { $ref: '#/components/schemas/AgeRating' }
+        access_tier: { $ref: '#/components/schemas/AccessTier' }
+    BillingChargeData:
+      type: object
+      required: [saga_id, subscription_id, user_id, amount, card_token, idempotency_key]
+      properties:
+        saga_id: { type: string, format: uuid }
+        subscription_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        card_token: { type: string }
+        idempotency_key:
+          type: string
+          description: '<subscription_id>:<period_start>; a repeated charge with the same key is not executed'
+    BillingRefundData:
+      type: object
+      required: [saga_id, subscription_id, user_id, idempotency_key, reason]
+      properties:
+        saga_id: { type: string, format: uuid }
+        subscription_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        idempotency_key: { type: string, description: Key of the charge to refund }
+        reason: { $ref: '#/components/schemas/RefundReason' }
+    PaymentSucceededData:
+      type: object
+      required: [saga_id, subscription_id, user_id, payment_id, amount]
+      properties:
+        saga_id: { type: string, format: uuid }
+        subscription_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        payment_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+    PaymentFailedData:
+      type: object
+      required: [saga_id, subscription_id, user_id, payment_id, amount, reason]
+      properties:
+        saga_id: { type: string, format: uuid }
+        subscription_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        payment_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        reason: { $ref: '#/components/schemas/PaymentFailureReason' }
+    PaymentRefundedData:
+      type: object
+      required: [saga_id, subscription_id, user_id, payment_id, amount]
+      properties:
+        saga_id: { type: string, format: uuid }
+        subscription_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        payment_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+    SubscriptionActivatedData:
+      type: object
+      required: [subscription_id, user_id, plan_code, tier, period_start, period_end]
+      properties:
+        subscription_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        plan_code: { $ref: '#/components/schemas/PlanCode' }
+        tier:
+          allOf: [{ $ref: '#/components/schemas/AccessTier' }]
+          description: Highest movie tier covered by the plan
+        period_start: { type: string, format: date-time }
+        period_end: { type: string, format: date-time }
+    SubscriptionPaymentFailedData:
+      type: object
+      required: [subscription_id, user_id, plan_code, reason]
+      properties:
+        subscription_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        plan_code: { $ref: '#/components/schemas/PlanCode' }
+        reason: { $ref: '#/components/schemas/SubscriptionFailureReason' }
+    SubscriptionCancelledData:
+      type: object
+      required: [subscription_id, user_id, plan_code, cancelled_at]
+      properties:
+        subscription_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        plan_code: { $ref: '#/components/schemas/PlanCode' }
+        cancelled_at: { type: string, format: date-time }
+    MovieWatchedData:
+      type: object
+      required: [user_id, movie_id, session_id, progress, watched_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        movie_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        progress: { type: integer, minimum: 90, maximum: 100 }
+        watched_at: { type: string, format: date-time }
+    MovieRatedData:
+      type: object
+      required: [user_id, movie_id, stars, rated_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        movie_id: { type: string, format: uuid }
+        stars: { type: integer, minimum: 1, maximum: 5 }
+        rated_at: { type: string, format: date-time }
+
+    # Повідомлення = конверт + дані
+    ProfileCreated:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: profile.created }
+            data: { $ref: '#/components/schemas/ProfileData' }
+    ProfileUpdated:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: profile.updated }
+            data: { $ref: '#/components/schemas/ProfileData' }
+    MoviePublished:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: movie.published }
+            data: { $ref: '#/components/schemas/MovieData' }
+    MovieUpdated:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: movie.updated }
+            data: { $ref: '#/components/schemas/MovieData' }
+    BillingCharge:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: billing.charge }
+            data: { $ref: '#/components/schemas/BillingChargeData' }
+    BillingRefund:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: billing.refund }
+            data: { $ref: '#/components/schemas/BillingRefundData' }
+    PaymentSucceeded:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: payment.succeeded }
+            data: { $ref: '#/components/schemas/PaymentSucceededData' }
+    PaymentFailed:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: payment.failed }
+            data: { $ref: '#/components/schemas/PaymentFailedData' }
+    PaymentRefunded:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: payment.refunded }
+            data: { $ref: '#/components/schemas/PaymentRefundedData' }
+    SubscriptionActivated:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: subscription.activated }
+            data: { $ref: '#/components/schemas/SubscriptionActivatedData' }
+    SubscriptionPaymentFailed:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: subscription.payment_failed }
+            data: { $ref: '#/components/schemas/SubscriptionPaymentFailedData' }
+    SubscriptionCancelled:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: subscription.cancelled }
+            data: { $ref: '#/components/schemas/SubscriptionCancelledData' }
+    MovieWatched:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: movie.watched }
+            data: { $ref: '#/components/schemas/MovieWatchedData' }
+    MovieRated:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type: { const: movie.rated }
+            data: { $ref: '#/components/schemas/MovieRatedData' }

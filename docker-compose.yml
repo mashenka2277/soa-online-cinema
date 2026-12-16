@@ -1,0 +1,240 @@
+name: cinema
+
+# Спільні налаштування мікросервісів
+x-service: &service
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+  mem_limit: 128m
+  networks: [cinema]
+
+x-env: &env
+  RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+  # JWT: issuer - адреса для браузера, ключі JWKS - з мережі Docker
+  OIDC_ISSUER: http://localhost:8080/realms/cinema
+  OIDC_JWKS_URL: http://keycloak:8080/realms/cinema/protocol/openid-connect/certs
+  CORS_ORIGINS: ${CORS_ORIGINS:-}
+
+services:
+  # API gateway, service discovery і балансувальник
+  gateway:
+    image: traefik:v3.6
+    command:
+      - --api.insecure=true                        # dashboard на :8081
+      - --providers.docker=true                    # discovery: контейнери з Docker API
+      - --providers.docker.exposedbydefault=false  # лише сервіси з traefik.enable=true
+      - --providers.docker.network=cinema-net
+      - --entrypoints.web.address=:80
+    ports: ["80:80", "8081:8080"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    mem_limit: 192m
+    networks: [cinema]
+
+  # Окрема база на сервіс в одному Postgres
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: postgres }
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 20
+    mem_limit: 256m
+    networks: [cinema]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    ports: ["15672:15672"]                         # веб-інтерфейс (guest / guest)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      retries: 20
+    mem_limit: 384m
+    networks: [cinema]
+
+  # OAuth 2.0 / OpenID Connect, realm cinema з імпорту
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?set KC_ADMIN_PASSWORD in .env}
+      KC_HOSTNAME: http://localhost:8080           # issuer токенів = адреса для браузера
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"      # сервіси звертаються на keycloak:8080
+      KC_HEALTH_ENABLED: "true"
+      JAVA_OPTS_KC_HEAP: -Xms256m -Xmx512m
+      # Значення для realm-cinema.json
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?set DEMO_ADMIN_PASSWORD in .env}
+      N8N_CLIENT_SECRET: ${N8N_CLIENT_SECRET:?set N8N_CLIENT_SECRET in .env}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+    ports: ["8080:8080"]
+    volumes:
+      - ./infra/keycloak/realm-cinema.json:/opt/keycloak/data/import/realm-cinema.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      retries: 30
+      start_period: 30s
+    depends_on: [mailpit]
+    mem_limit: 900m
+    networks: [cinema]
+
+  # Поштовий сервер: SMTP :1025 і веб-інтерфейс листів
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports: ["8025:8025"]
+    mem_limit: 64m
+    networks: [cinema]
+
+  # Мікросервіси: маршрут у gateway і health check - мітками Traefik
+  catalog-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: catalog } }
+    deploy: { replicas: 2 }                       # дві репліки за балансувальником
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/catalog_db
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.catalog.rule=PathPrefix(`/api/catalog`)
+      - traefik.http.services.catalog.loadbalancer.server.port=8000
+      - traefik.http.services.catalog.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.catalog.loadbalancer.healthcheck.interval=5s
+
+  profile-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: profile } }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/profile_db
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.profile.rule=PathPrefix(`/api/profiles`)
+      - traefik.http.services.profile.loadbalancer.server.port=8000
+      - traefik.http.services.profile.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.profile.loadbalancer.healthcheck.interval=5s
+
+  billing-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: billing } }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/billing_db
+      PAYMENT_PROVIDER_URL: http://payment-provider:8000
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.billing.rule=PathPrefix(`/api/billing`)
+      - traefik.http.services.billing.loadbalancer.server.port=8000
+      - traefik.http.services.billing.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.billing.loadbalancer.healthcheck.interval=5s
+
+  # Оркестратор SAGA оформлення підписки
+  subscription-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: subscription } }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/subscription_db
+      SAGA_TIMEOUT_SECONDS: ${SAGA_TIMEOUT_SECONDS:-20}
+      SUBSCRIPTION_PERIOD_SECONDS: ${SUBSCRIPTION_PERIOD_SECONDS:-2592000}
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.subscription.rule=PathPrefix(`/api/subscriptions`)
+      - traefik.http.services.subscription.loadbalancer.server.port=8000
+      - traefik.http.services.subscription.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.subscription.loadbalancer.healthcheck.interval=5s
+
+  viewing-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: viewing } }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/viewing_db
+      GATEWAY_URL: http://gateway                 # REST каталогу для початкової read model
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.viewing.rule=PathPrefix(`/api/viewing`)
+      - traefik.http.services.viewing.loadbalancer.server.port=8000
+      - traefik.http.services.viewing.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.viewing.loadbalancer.healthcheck.interval=5s
+
+  recommendation-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: recommendation } }
+    deploy: { replicas: 2 }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/recommendation_db
+      GATEWAY_URL: http://gateway
+      LLM_EXPLANATIONS: ${LLM_EXPLANATIONS:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.recommendation.rule=PathPrefix(`/api/recommendations`)
+      - traefik.http.services.recommendation.loadbalancer.server.port=8000
+      - traefik.http.services.recommendation.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.recommendation.loadbalancer.healthcheck.interval=5s
+
+  notification-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: notification } }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/notification_db
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.notification.rule=PathPrefix(`/api/notifications`)
+      - traefik.http.services.notification.loadbalancer.server.port=8000
+      - traefik.http.services.notification.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.notification.loadbalancer.healthcheck.interval=5s
+
+  # Воркфлоу: дайджест рекомендацій і утримання після невдалої оплати (bash infra/n8n/setup.sh)
+  n8n:
+    image: n8nio/n8n:3.6.3
+    restart: unless-stopped
+    environment:
+      GENERIC_TIMEZONE: Europe/Kyiv
+      N8N_SECURE_COOKIE: "false"                  # UI по http://localhost
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    ports: ["5678:5678"]
+    volumes:
+      - n8n_data:/home/node/.n8n                  # воркфлоу, credentials, історія виконань
+      - ./infra/n8n:/workflows:ro
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    mem_limit: 640m
+    networks: [cinema]
+
+  # Зовнішня система (mock): лише у внутрішній мережі, без gateway
+  payment-provider:
+    build: { context: ., dockerfile: payment-provider/Dockerfile }
+    restart: unless-stopped
+    environment:
+      PAYMENT_PROVIDER_TIMEOUT_DELAY_SECONDS: ${PAYMENT_PROVIDER_TIMEOUT_DELAY_SECONDS:-40}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 96m
+    networks: [cinema]
+
+networks:
+  cinema:
+    name: cinema-net
+
+volumes:
+  pgdata:
+  n8n_data:

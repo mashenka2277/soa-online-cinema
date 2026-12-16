@@ -1,0 +1,193 @@
+openapi: 3.1.0
+info:
+  title: Recommendation Service API
+  version: 1.0.0
+  description: |
+    Bounded context "Recommendations" (core). Aggregates: UserTasteProfile, RecommendationList.
+    Lists are recomputed on events (`profile.*`, `movie.*`, `subscription.*`) and stored;
+    movie data comes from the service's own catalog read model.
+servers:
+  - url: http://localhost
+    description: API gateway (Traefik)
+tags:
+  - name: me
+    description: Recommendations of the authenticated user
+  - name: admin
+    description: Read access for service accounts (n8n)
+paths:
+  /api/recommendations/me:
+    get:
+      tags: [me]
+      operationId: getMyRecommendations
+      summary: Recommendations of the authenticated user
+      security:
+        - oauth2: [recommendations.read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Recommendation list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecommendationList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/recommendations/me/refresh:
+    post:
+      tags: [me]
+      operationId: refreshMyRecommendations
+      summary: Recompute recommendations now
+      security:
+        - oauth2: [recommendations.read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Recomputed recommendation list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecommendationList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/recommendations/users/{user_id}:
+    get:
+      tags: [admin]
+      operationId: getUserRecommendations
+      summary: Recommendations of any user (service accounts)
+      security:
+        - oauth2: [recommendations.read.all]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Recommendation list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecommendationList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: Keycloak realm `cinema`
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/token
+          scopes:
+            recommendations.read: Read own recommendations
+        clientCredentials:
+          tokenUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/token
+          scopes:
+            recommendations.read.all: Read recommendations of all users
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+
+  schemas:
+    Genre:
+      type: string
+      enum: [action, adventure, animation, comedy, crime, documentary, drama, family, fantasy,
+             history, horror, music, mystery, romance, sci-fi, thriller, war, western]
+    Strategy:
+      type: string
+      description: cold_start - built from profile genres and popularity only; personalized - uses views and ratings
+      enum: [cold_start, personalized]
+    Recommendation:
+      type: object
+      required: [movie_id, title, genres, score, reason, requires_upgrade]
+      properties:
+        movie_id: { type: string, format: uuid }
+        title: { type: string }
+        genres:
+          type: array
+          items: { $ref: '#/components/schemas/Genre' }
+        score:
+          type: number
+          description: 0.5·genre_affinity + 0.3·similarity_to_liked + 0.2·popularity
+          minimum: 0
+          maximum: 1
+        reason:
+          type: string
+          description: Human-readable explanation
+          examples: ['Because you rated Interstellar 5★']
+        requires_upgrade:
+          type: boolean
+          description: The user's plan does not cover the movie tier
+    RecommendationList:
+      type: object
+      required: [user_id, strategy, generated_at, items]
+      properties:
+        user_id: { type: string, format: uuid }
+        strategy: { $ref: '#/components/schemas/Strategy' }
+        generated_at: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Recommendation' }
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference, default: about:blank }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { type: string, description: Machine-readable error code }
+        errors:
+          type: array
+          description: Field validation errors (422)
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: { type: string }
+        message: { type: string }
+
+  headers:
+    WWW-Authenticate:
+      description: RFC 6750 Bearer challenge
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Token lacks the required scope
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: No taste profile yet - the user has not completed onboarding (`profile_not_found`)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnprocessableContent:
+      description: Request validation failed
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }

@@ -1,0 +1,254 @@
+openapi: 3.1.0
+info:
+  title: Viewing Service API
+  version: 1.0.0
+  description: |
+    Bounded context "Viewing" (supporting). Aggregates: ViewingSession, Rating.
+    Keeps read models of the catalog (`movie.*`) and of entitlements (`subscription.*`).
+    Publishes `movie.watched` and `movie.rated` events.
+servers:
+  - url: http://localhost
+    description: API gateway (Traefik)
+tags:
+  - name: sessions
+    description: ViewingSession aggregate
+  - name: ratings
+    description: Rating aggregate
+  - name: history
+    description: Viewing history of the user
+paths:
+  /api/viewing/sessions:
+    post:
+      tags: [sessions]
+      operationId: startSession
+      summary: Start watching a movie
+      description: |
+        Requires an active subscription whose plan covers the movie tier, otherwise 403 with code
+        `subscription_required` or `plan_upgrade_required`.
+      security:
+        - oauth2: [viewing.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionStart' }
+      responses:
+        '201':
+          description: Session started
+          headers:
+            Location:
+              description: URL of the session
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ViewingSession' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/viewing/sessions/{session_id}:
+    patch:
+      tags: [sessions]
+      operationId: updateSessionProgress
+      summary: Report playback progress
+      description: Progress of 90 % or more completes the session and emits `movie.watched` (once).
+      security:
+        - oauth2: [viewing.write]
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProgressUpdate' }
+      responses:
+        '200':
+          description: Updated session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ViewingSession' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/viewing/ratings/{movie_id}:
+    put:
+      tags: [ratings]
+      operationId: rateMovie
+      summary: Rate a movie (repeated rating replaces the previous one)
+      description: Emits `movie.rated`.
+      security:
+        - oauth2: [viewing.write]
+      parameters:
+        - name: movie_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RatingInput' }
+      responses:
+        '200':
+          description: Rating saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rating' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableContent' }
+  /api/viewing/history/me:
+    get:
+      tags: [history]
+      operationId: getMyHistory
+      summary: Movies the user watched or rated, most recent first
+      security:
+        - oauth2: [viewing.read]
+      responses:
+        '200':
+          description: Viewing history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/History' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: Keycloak realm `cinema`
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8080/realms/cinema/protocol/openid-connect/token
+          scopes:
+            viewing.read: Read own viewing history
+            viewing.write: Watch and rate movies
+
+  schemas:
+    Progress:
+      type: integer
+      description: Watched part of the movie, percent
+      minimum: 0
+      maximum: 100
+    Stars:
+      type: integer
+      minimum: 1
+      maximum: 5
+    SessionStart:
+      type: object
+      required: [movie_id]
+      properties:
+        movie_id: { type: string, format: uuid }
+    ProgressUpdate:
+      type: object
+      required: [progress]
+      properties:
+        progress: { $ref: '#/components/schemas/Progress' }
+    SessionStatus:
+      type: string
+      enum: [IN_PROGRESS, COMPLETED]
+    ViewingSession:
+      type: object
+      required: [session_id, movie_id, progress, status, playback_url, started_at, updated_at]
+      properties:
+        session_id: { type: string, format: uuid }
+        movie_id: { type: string, format: uuid }
+        progress: { $ref: '#/components/schemas/Progress' }
+        status: { $ref: '#/components/schemas/SessionStatus' }
+        playback_url:
+          type: string
+          format: uri
+          description: Signed CDN link (stub)
+        started_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RatingInput:
+      type: object
+      required: [stars]
+      properties:
+        stars: { $ref: '#/components/schemas/Stars' }
+    Rating:
+      type: object
+      required: [movie_id, stars, rated_at]
+      properties:
+        movie_id: { type: string, format: uuid }
+        stars: { $ref: '#/components/schemas/Stars' }
+        rated_at: { type: string, format: date-time }
+    HistoryItem:
+      type: object
+      required: [movie_id, title, progress, completed, last_activity_at]
+      properties:
+        movie_id: { type: string, format: uuid }
+        title: { type: string }
+        progress: { $ref: '#/components/schemas/Progress' }
+        completed: { type: boolean }
+        stars: { type: [integer, 'null'], minimum: 1, maximum: 5 }
+        last_activity_at: { type: string, format: date-time }
+    History:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/HistoryItem' }
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference, default: about:blank }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { type: string, description: Machine-readable error code }
+        errors:
+          type: array
+          description: Field validation errors (422)
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: { type: string }
+        message: { type: string }
+
+  headers:
+    WWW-Authenticate:
+      description: RFC 6750 Bearer challenge
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: |
+        Token lacks the required scope (`insufficient_scope`, with WWW-Authenticate),
+        no active subscription (`subscription_required`)
+        or the plan does not cover the movie tier (`plan_upgrade_required`)
+      headers:
+        WWW-Authenticate: { $ref: '#/components/headers/WWW-Authenticate' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Movie or session not found
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnprocessableContent:
+      description: Request validation failed
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
