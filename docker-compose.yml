@@ -123,6 +123,34 @@ services:
       - traefik.http.services.profile.loadbalancer.healthcheck.path=/health
       - traefik.http.services.profile.loadbalancer.healthcheck.interval=5s
 
+  billing-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: billing } }
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/billing_db
+      PAYMENT_PROVIDER_URL: http://payment-provider:8000
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.billing.rule=PathPrefix(`/api/billing`)
+      - traefik.http.services.billing.loadbalancer.server.port=8000
+      - traefik.http.services.billing.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.billing.loadbalancer.healthcheck.interval=5s
+
+  # Зовнішня система (mock): лише у внутрішній мережі, без gateway
+  payment-provider:
+    build: { context: ., dockerfile: payment-provider/Dockerfile }
+    restart: unless-stopped
+    environment:
+      PAYMENT_PROVIDER_TIMEOUT_DELAY_SECONDS: ${PAYMENT_PROVIDER_TIMEOUT_DELAY_SECONDS:-40}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 96m
+    networks: [cinema]
+
 networks:
   cinema:
     name: cinema-net

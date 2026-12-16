@@ -12,7 +12,7 @@ RUN pip install -c constraints.txt ./common
 # Код лише цього сервісу: чужих контекстів в образі немає
 ARG SERVICE
 COPY services/${SERVICE}-service ./service
-RUN pip install --no-deps ./service
+RUN pip install -c constraints.txt ./service
 
 RUN useradd --create-home appuser
 USER appuser

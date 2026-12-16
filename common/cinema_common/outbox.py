@@ -65,6 +65,10 @@ async def _publish_batch(limit: int = 100) -> int:
             "SELECT id, envelope FROM outbox WHERE published_at IS NULL ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED",
             limit)
         for row in rows:
-            await asyncio.wait_for(broker.publish(row["envelope"]), timeout=5)
+            token = correlation_id.set(row["envelope"].get("correlation_id"))  # ланцюжок у логах
+            try:
+                await asyncio.wait_for(broker.publish(row["envelope"]), timeout=5)
+            finally:
+                correlation_id.reset(token)
             await conn.execute("UPDATE outbox SET published_at = now() WHERE id = $1", row["id"])
     return len(rows)
