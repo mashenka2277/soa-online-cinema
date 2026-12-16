@@ -15,4 +15,5 @@ infra
 contracts/asyncapi
 scripts
 mcp-server
+diagrams
 **/*.md
