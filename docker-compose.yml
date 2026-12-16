@@ -1,0 +1,82 @@
+name: cinema
+
+services:
+  # API gateway, service discovery і балансувальник
+  gateway:
+    image: traefik:v3.6
+    command:
+      - --api.insecure=true                        # dashboard на :8081
+      - --providers.docker=true                    # discovery: контейнери з Docker API
+      - --providers.docker.exposedbydefault=false  # лише сервіси з traefik.enable=true
+      - --providers.docker.network=cinema-net
+      - --entrypoints.web.address=:80
+    ports: ["80:80", "8081:8080"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    mem_limit: 192m
+    networks: [cinema]
+
+  # Окрема база на сервіс в одному Postgres
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: postgres }
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 20
+    mem_limit: 256m
+    networks: [cinema]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    ports: ["15672:15672"]                         # веб-інтерфейс (guest / guest)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      retries: 20
+    mem_limit: 384m
+    networks: [cinema]
+
+  # OAuth 2.0 / OpenID Connect, realm cinema з імпорту
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?set KC_ADMIN_PASSWORD in .env}
+      KC_HOSTNAME: http://localhost:8080           # issuer токенів = адреса для браузера
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"      # сервіси звертаються на keycloak:8080
+      KC_HEALTH_ENABLED: "true"
+      JAVA_OPTS_KC_HEAP: -Xms256m -Xmx512m
+      # Значення для realm-cinema.json
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?set DEMO_ADMIN_PASSWORD in .env}
+      N8N_CLIENT_SECRET: ${N8N_CLIENT_SECRET:?set N8N_CLIENT_SECRET in .env}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+    ports: ["8080:8080"]
+    volumes:
+      - ./infra/keycloak/realm-cinema.json:/opt/keycloak/data/import/realm-cinema.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      retries: 30
+      start_period: 30s
+    depends_on: [mailpit]
+    mem_limit: 900m
+    networks: [cinema]
+
+  # Поштовий сервер: SMTP :1025 і веб-інтерфейс листів
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports: ["8025:8025"]
+    mem_limit: 64m
+    networks: [cinema]
+
+networks:
+  cinema:
+    name: cinema-net
+
+volumes:
+  pgdata:
