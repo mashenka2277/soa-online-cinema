@@ -167,10 +167,6 @@ async def movies(conn: asyncpg.Connection) -> list[Movie]:
             for r in await conn.fetch("SELECT movie_id, title, genres, access_tier FROM movies")]
 
 
-async def movie_count(conn: asyncpg.Connection) -> int:
-    return await conn.fetchval("SELECT count(*) FROM movies")
-
-
 async def plan_tier(conn: asyncpg.Connection, user_id: uuid.UUID) -> str | None:
     """Рівень плану активної підписки або None."""
     return await conn.fetchval("SELECT tier FROM entitlements WHERE user_id = $1 AND active AND period_end > now()",

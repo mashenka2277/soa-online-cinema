@@ -30,9 +30,9 @@ def subscribe(api, user, plan, card, statuses, timeout=15):
     return subscription
 
 
-def subjects(user, count, timeout=15):
-    wait_for(lambda: len(mails(user.email)) >= count, timeout)
-    return [m["Subject"] for m in mails(user.email)]
+def has_mail(user, subject, timeout=15):
+    """Лист з темою прийшов у Mailpit (порядок листів від різних відправників не гарантований)."""
+    return wait_for(lambda: subject in [m["Subject"] for m in mails(user.email)], timeout)
 
 
 def recommendations(api, user, predicate, timeout=15):
@@ -53,7 +53,7 @@ def test_p1_registration_onboarding(api, make_user):
     again = api.post("/api/profiles/me", headers=user.auth, json={"display_name": "Again"})
     assert again.status_code == 409 and again.headers["content-type"] == "application/problem+json"
 
-    assert subjects(user, 1) == ["Welcome to Online Cinema, Test User!"]
+    assert has_mail(user, "Welcome to Online Cinema, Test User!")
     cold = recommendations(api, user, lambda b: b["strategy"] == "cold_start" and b["items"])
     assert cold, "no cold start recommendations"
     assert all(item["requires_upgrade"] for item in cold["items"])  # підписки ще немає
@@ -69,7 +69,8 @@ def test_p2_card_declined(api, make_user):
 
     payments = api.get("/api/billing/payments/me", headers=user.auth).json()["items"]
     assert [(p["status"], p["failure_reason"]) for p in payments] == [("FAILED", "card_declined")]
-    assert "Payment for your standard subscription failed" in subjects(user, 2)
+    assert has_mail(user, "Payment for your standard subscription failed")  # notification-service
+    assert has_mail(user, "Still want to watch? Try another card")  # n8n, та сама подія з іншої черги
 
     watch = api.post("/api/viewing/sessions", headers=user.auth, json={"movie_id": STAR_WARS})
     assert watch.status_code == 403 and watch.json()["code"] == "subscription_required"
@@ -81,7 +82,7 @@ def test_p2_activation_and_cancel(api, make_user):
     onboard(api, user)
     subscription = subscribe(api, user, "basic", "tok_visa_ok", {"ACTIVE"})
     assert subscription["saga"]["status"] == "COMPLETED" and subscription["period_end"]
-    assert "Your basic subscription is active" in subjects(user, 2)
+    assert has_mail(user, "Your basic subscription is active")
 
     second = api.post("/api/subscriptions", headers=user.auth, json={"plan_code": "premium",
                                                                      "card_token": "tok_visa_ok"})
@@ -114,7 +115,7 @@ def test_p2_timeout_compensation(api, make_user):
     url = f"/api/subscriptions/{subscription['subscription_id']}"
     assert wait_for(lambda: api.get(url, headers=user.auth).json()["saga"]["step"] == "DONE")
     assert api.get(url, headers=user.auth).json()["saga"]["status"] == "COMPENSATED"
-    assert "Refund of 149.00 UAH" in subjects(user, 4, timeout=10)
+    assert has_mail(user, "Refund of 149.00 UAH", timeout=10)
 
 
 def test_p3_personalized_recommendations(api, make_user):

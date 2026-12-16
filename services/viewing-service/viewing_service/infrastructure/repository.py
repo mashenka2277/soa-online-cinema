@@ -98,10 +98,6 @@ async def upsert_movie(conn: asyncpg.Connection, movie_id: uuid.UUID, title: str
         movie_id, title, access_tier)
 
 
-async def movie_count(conn: asyncpg.Connection) -> int:
-    return await conn.fetchval("SELECT count(*) FROM movies")
-
-
 async def entitlement(conn: asyncpg.Connection, user_id: uuid.UUID) -> Entitlement | None:
     row = await conn.fetchrow("SELECT tier, active, period_end FROM entitlements WHERE user_id = $1", user_id)
     return Entitlement(**row) if row else None

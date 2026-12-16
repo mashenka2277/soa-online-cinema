@@ -34,11 +34,8 @@ async def on_subscription_cancelled(conn: asyncpg.Connection, event: Subscriptio
 
 
 async def sync_catalog() -> None:
-    """Read model каталогу порожня (події сіду пройшли до старту сервісу) -> завантаження через REST каталогу."""
+    """Read model каталогу на старті - через REST каталогу (події сіду могли пройти до створення черги)."""
     while True:
-        async with db.pool.acquire() as conn:
-            if await repository.movie_count(conn):
-                return
         try:
             count = 0
             async with db.transaction() as conn:
